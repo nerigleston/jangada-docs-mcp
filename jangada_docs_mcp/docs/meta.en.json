@@ -17,6 +17,7 @@
     "llm-mistral",
     "llm-openrouter",
     "llm-deepseek",
+    "llm-omniroute",
     "llm-ollama",
     "llm-bedrock",
     "llm-azure",

@@ -1,6 +1,6 @@
 ---
 title: "Providers and API keys"
-description: "jangada supports several providers (Anthropic, OpenAI, Groq, Gemini, Mistral, OpenRouter and cloud gateways), each isolated in an adapter that translates the normalized types (Message/Completion) to the native SDK."
+description: "jangada supports several providers (Anthropic, OpenAI, Groq, Gemini, Mistral, OpenRouter, OmniRoute and cloud gateways), each isolated in an adapter that translates the normalized types (Message/Completion) to the native SDK."
 ---
 
 jangada supports several providers, each isolated in an *adapter* that translates
@@ -15,6 +15,7 @@ the normalized types (`Message`/`Completion`) to the native SDK.
 | Mistral     | `mistral`    | `MISTRAL_API_KEY`    | `jangada-ai[mistral]`       |
 | OpenRouter  | `openrouter` | `OPENROUTER_API_KEY` | `jangada-ai[openai]`        |
 | DeepSeek    | `deepseek`   | `DEEPSEEK_API_KEY`   | `jangada-ai[openai]`        |
+| OmniRoute   | `omniroute`  | `OMNIROUTE_API_KEY` (optional on a local router) + `OMNIROUTE_BASE_URL` | `jangada-ai[openai]` |
 | Ollama      | `ollama`     | `OLLAMA_API_KEY` (optional; not used locally) | `jangada-ai[ollama]` |
 | AWS Bedrock | `bedrock`    | AWS credentials (`AWS_ACCESS_KEY_ID`…) | `jangada-ai[bedrock]`  |
 | Azure OpenAI| `azure`      | `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_ENDPOINT` | `jangada-ai[openai]` |
@@ -82,6 +83,22 @@ straight to JSON Object mode), server-side MCP, or audio transcription — all
 three raise `UnsupportedError`. See [DeepSeek](/en/docs/llm-deepseek) for
 details.
 
+## OmniRoute (self-hosted gateway)
+
+OmniRoute (in our fork, JangadaRouter) is a gateway you host: start the server,
+register the providers in its dashboard and point jangada at it. It speaks
+`chat.completions`, so it reuses the `openai` SDK:
+
+```python
+LLM("omniroute", "openai/gpt-5.5")   # default http://localhost:20128/v1
+LLM("omniroute", "my-combo", base_url="https://router.example.com/v1")
+```
+
+Address: `base_url=` > `OMNIROUTE_BASE_URL` > `http://localhost:20128/v1`. The
+`OMNIROUTE_API_KEY` key is optional when the router runs with
+`REQUIRE_API_KEY=false`. Supports text, streaming with usage, `parse`, tools,
+vision, embeddings and transcription. See [OmniRoute](/en/docs/llm-omniroute).
+
 ## Key resolution
 
 ```python
@@ -101,6 +118,7 @@ The `.env` is detected non-destructively at import time (disable it with
 - **Anthropic**: tool-forcing (`tool_choice` fixed) → validates `tool_use.input`
 - **OpenRouter**: same as Groq (json_schema with fallback to JSON Object mode)
 - **DeepSeek**: no json_schema — goes straight to JSON Object mode
+- **OmniRoute**: same as OpenRouter (json_schema with fallback to JSON Object mode)
 
 See [Structured output](/en/docs/structured-output) for the uniform usage.
 

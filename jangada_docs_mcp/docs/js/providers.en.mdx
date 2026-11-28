@@ -14,6 +14,7 @@ adapter; the second is the model, with the name the provider uses.
 | Groq | `"groq"` | `GROQ_API_KEY` | `openai` |
 | OpenRouter | `"openrouter"` | `OPENROUTER_API_KEY` | `openai` |
 | DeepSeek | `"deepseek"` | `DEEPSEEK_API_KEY` | `openai` |
+| OmniRoute (self-hosted) | `"omniroute"` | `OMNIROUTE_API_KEY` (optional) + `OMNIROUTE_BASE_URL` | `openai` |
 | Anthropic | `"anthropic"` | `ANTHROPIC_API_KEY` | `@anthropic-ai/sdk` |
 | Gemini | `"gemini"` | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | `@google/genai` |
 | Vertex AI | `"vertex"` | `GOOGLE_CLOUD_PROJECT` + Google Cloud credentials | `@google/genai` |
@@ -21,7 +22,7 @@ adapter; the second is the model, with the name the provider uses.
 | Mistral | `"mistral"` | `MISTRAL_API_KEY` | `@mistralai/mistralai` |
 | Ollama | `"ollama"` | `OLLAMA_API_KEY` (Ollama Cloud only) | none |
 
-Groq, OpenRouter and DeepSeek speak OpenAI's `chat.completions` dialect, so they
+Groq, OpenRouter, DeepSeek and OmniRoute speak OpenAI's `chat.completions` dialect, so they
 use the `openai` SDK pointed at another URL. In Python, Groq uses the `groq` SDK
 and Ollama uses the `ollama` SDK; in JS neither needs those packages.
 
@@ -86,6 +87,28 @@ new LLM("deepseek", "deepseek-chat", {
   extra: { thinking: { type: "enabled", reasoning_effort: "high" } },
 });
 ```
+
+## OmniRoute
+
+Self-hosted gateway (OmniRoute/JangadaRouter) that receives `chat.completions`
+and forwards to the providers registered in its panel. The address comes from
+`clientOptions.baseURL`, then `OMNIROUTE_BASE_URL`, and with neither set,
+`http://localhost:20128/v1`. The key (`OMNIROUTE_API_KEY`) is optional: without
+it the adapter sends the placeholder `omniroute-sem-chave`, which the router
+accepts with `REQUIRE_API_KEY=false`. The model is an id from the router's
+catalog or a combo name:
+
+```ts
+new LLM("omniroute", "openai/gpt-5.5");
+new LLM("omniroute", "anthropic/claude-sonnet-5-5", {
+  apiKey: "sk-...",
+  clientOptions: { baseURL: "https://router.mycompany.com/v1" },
+});
+```
+
+`parse()` uses json_schema and falls back to JSON Object mode if the target model
+does not accept it. Streaming reports usage, and embeddings and transcription use
+the router's endpoints.
 
 ## Azure OpenAI
 
@@ -189,7 +212,7 @@ runs through the Ollama Cloud API (they require `OLLAMA_API_KEY`).
 | Provider | Mechanism |
 | --- | --- |
 | OpenAI, Azure | strict json_schema `response_format` |
-| Groq, OpenRouter | json_schema; if the model does not accept it, JSON Object mode |
+| Groq, OpenRouter, OmniRoute | json_schema; if the model does not accept it, JSON Object mode |
 | DeepSeek | JSON Object mode |
 | Anthropic, Bedrock | tool forcing |
 | Gemini, Vertex | `responseJsonSchema` |

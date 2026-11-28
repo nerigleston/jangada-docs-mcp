@@ -1,0 +1,81 @@
+---
+title: "OmniRoute"
+description: "Provider omniroute. Gateway self-hosted (JangadaRouter, fork do OmniRoute) que recebe o dialeto chat.completions da OpenAI e roteia para os providers cadastrados no painel dele, com fallback, combos, cache e custo por chave."
+---
+
+Provider `omniroute`. O OmniRoute (no nosso fork, **JangadaRouter**, repo
+`jangada-router`) é um *gateway* que você mesmo hospeda. Você sobe o servidor,
+cadastra os providers no painel dele e aponta a jangada para o endereço do
+router. Ele recebe o dialeto `chat.completions` da OpenAI e cuida do roteamento:
+fallback entre modelos, combos, cache e custo por chave. O adapter reusa o SDK
+`openai`; só mudam o endereço e a chave.
+
+```bash
+pip install "jangada-ai[openai]"   # usa o próprio SDK da OpenAI
+```
+
+- **`provider=`**: `"omniroute"`
+- **Endereço**: `base_url=` no construtor, depois a env `OMNIROUTE_BASE_URL`,
+  depois o padrão `http://localhost:20128/v1`
+- **Variável de ambiente da chave**: `OMNIROUTE_API_KEY` (uma API key criada no
+  painel do router). Opcional quando o router roda com `REQUIRE_API_KEY=false`,
+  que é o padrão local
+- **Modelos**: ids do catálogo do router no formato `<provider>/<modelo>`
+  (`openai/gpt-5.5`, `anthropic/claude-sonnet-5-5`), alias curtos ou o nome de
+  um combo
+
+```python
+from jangada_ai import LLM
+
+LLM("omniroute", "openai/gpt-5.5")                  # localhost:20128, sem chave
+LLM("omniroute", "anthropic/claude-sonnet-5-5")     # usa OMNIROUTE_API_KEY se houver
+LLM("omniroute", "meu-combo",                       # nome de um combo do painel
+    base_url="https://router.exemplo.com/v1", api_key="sk-...")
+```
+
+Para ver quais modelos a sua chave enxerga, consulte o endpoint `/v1/models` do
+próprio router:
+
+```bash
+curl http://localhost:20128/v1/models \
+  -H "Authorization: Bearer $OMNIROUTE_API_KEY"
+```
+
+## O que faz
+
+- **Texto** e **streaming**. O stream pede `include_usage` e o router repassa o
+  chunk final com o consumo de tokens.
+- **Structured output** (`parse`): como o modelo de destino varia, usa
+  `json_schema` com **fallback automático para JSON Object mode** (o mesmo
+  caminho do OpenRouter). Por isso `supports_parse_helper = False`.
+- **Tools** (function calling), repassadas ao modelo de destino.
+- **Vision** (`images=`): nos modelos multimodais que você cadastrou.
+- **Documentos** (`files=`): extração de texto local.
+- **Embeddings** (`embed`) e **transcrição** (`transcribe`): vão para os
+  endpoints `/v1/embeddings` e `/v1/audio/transcriptions` do router, com o
+  modelo no formato `provider/modelo`.
+- **Sync e async**: todos os métodos têm a versão `a*` (`acomplete`, `aparse`,
+  `aembed`...).
+
+## Estrutura e quirks
+
+- **Mesma base da OpenAI**: herda de `_OpenAICompatible`; mudam o endereço, a
+  chave e `supports_parse_helper`.
+- **Sem chave**: o SDK da OpenAI exige uma, então a jangada manda um marcador
+  (`omniroute-sem-chave`). Com `REQUIRE_API_KEY=false` o router ignora. Se o seu
+  router exige chave, defina `OMNIROUTE_API_KEY` ou passe `api_key=`.
+- **Precedência**: `base_url=` e `api_key=` do construtor vencem as envs.
+- **Tools nativas canônicas** (`web_search` e afins) não estão mapeadas neste
+  provider e levantam `UnsupportedError`. Use function calling comum ou
+  `native_tool("omniroute", spec)` para mandar um spec cru.
+- **JavaScript**: o port `jangada-ai` do npm (1.2.0+) também tem o provider
+  `omniroute`, com o endereço em `clientOptions.baseURL`. Veja
+  [Providers no JS](/docs/js/providers#omniroute).
+
+## Quando escolher OmniRoute
+
+Quando você quer o roteamento de um gateway (fallback, combos, cache, custo por
+chave) rodando na sua infraestrutura, com as chaves dos providers guardadas no
+router e não espalhadas pelas aplicações. Para um gateway hospedado por
+terceiros, veja [OpenRouter](/docs/llm-openrouter). Para fallback feito pela
+própria jangada, veja [Retry e fallback](/docs/retry-fallback).
