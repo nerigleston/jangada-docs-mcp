@@ -1,5 +1,5 @@
 ---
-title: "Guardrails de escopo"
+title: "Guardrails de escopo e dados pessoais"
 description: "ScopeGuard mantém a LLM dentro de um domínio e barra falas indesejadas — blocklist + classificador (judge LLM). Recusa via Completion, em input e/ou output, sync e async. Python puro, sem dependência nova."
 ---
 
@@ -78,6 +78,40 @@ A recusa vem como um `Completion` normal (`comp.text == message`), com
 - `complete`/`acomplete` e `parse`/`aparse`: input **e** output.
 - `stream`/`astream`: apenas **input** (o guard de output exigiria bufferizar o
   stream inteiro). Se barrado, o stream emite só a mensagem de recusa.
+
+## PIIGuard (dados pessoais, LGPD)
+
+Detecta dados pessoais e os mascara antes de irem ao provider, ou barra a
+chamada. Usa regex e dígitos verificadores, sem LLM e sem dependência. Tipos
+embutidos: `"cpf"`, `"cnpj"` (inclusive o alfanumérico), `"email"` e
+`"telefone"` (brasileiro, com DDD). Disponível desde a 1.16.0.
+
+```python
+from jangada_ai import LLM, PIIGuard
+
+llm = LLM("openai", "gpt-4o-mini", guardrails=[PIIGuard()])
+llm.complete("Meu CPF é 529.982.247-25 e o e-mail é ana@exemplo.com.br")
+# o modelo recebe: "Meu CPF é [CPF] e o e-mail é [EMAIL]"
+```
+
+Com `mode="redact"` (padrão) a chamada segue com o texto mascarado; o histórico
+que você passou não muda, e o texto mascarado é o que vai para o cache e a
+observabilidade. Com `mode="block"`, a chamada é recusada
+(`comp.raw == {"guardrail": "dado pessoal na entrada: cpf"}`).
+
+| Parâmetro | Função |
+|---|---|
+| `detect` | Tipos a procurar (padrão: todos). |
+| `patterns` | Regex extras, `{"matricula": r"MAT-\d{4}"}`. |
+| `mode` | `"redact"` (padrão) ou `"block"`. |
+| `check` | `"input"` (padrão), `"output"` ou `"both"`. |
+| `validate` | `True` (padrão): só CPF/CNPJ com dígitos verificadores corretos. |
+| `placeholder` | Formato da máscara, padrão `"[{tipo}]"`. |
+
+No input olha mensagens `user` e resultados de tool, o que cobre o loop do
+`Agent`. No output, `Completion.text`. Fora do `LLM`: `PIIGuard().redact(texto)`
+e `PIIGuard().find(texto)`. Nome e endereço não são detectados; use `patterns=`
+para formatos do seu domínio.
 
 ## Guardrail customizado
 

@@ -102,6 +102,39 @@ refusal text and a `done` event with it.
 The judge's own call does not go through the guardrails and does not create an
 observability trace, even when the judge is the main model.
 
+## PIIGuard (personal data, LGPD)
+
+Detects personal data and masks it before it reaches the provider, or blocks the
+call. It uses regex and check digits, with no LLM. Built-in kinds: `cpf`, `cnpj`
+(including the alphanumeric one), `email` and `telefone` (Brazilian phone with
+area code). Available since 1.3.0.
+
+```ts
+import { LLM, PIIGuard } from "jangada-ai";
+
+const llm = new LLM("openai", "gpt-4o-mini", { guardrails: [new PIIGuard()] });
+await llm.complete("Meu CPF é 529.982.247-25 e o e-mail é ana@exemplo.com.br");
+// the model receives: "Meu CPF é [CPF] e o e-mail é [EMAIL]"
+```
+
+With `mode: "redact"` (default) the call goes on with the masked text; the
+`history` you passed is not changed. With `mode: "block"`, the call is refused
+(`comp.raw` is `{ guardrail: "dado pessoal na entrada: cpf" }`).
+
+| Option | Purpose |
+|---|---|
+| `detect` | Kinds to look for (default: all). |
+| `patterns` | Extra regexes, `{ matricula: "MAT-\\d{4}" }`. |
+| `mode` | `"redact"` (default) or `"block"`. |
+| `check` | `"input"` (default), `"output"` or `"both"`. |
+| `validate` | `true` (default): only CPF/CNPJ with valid check digits. |
+| `placeholder` | Mask format, default `"[{tipo}]"`. |
+
+On input it looks at `user` messages and tool results; on output, `comp.text`.
+Outside the `LLM`: `new PIIGuard().redact(text)` and `.find(text)`. A custom guard
+can also rewrite: return `{ ok: true, reason: "", messages }` on input or
+`{ ok: true, reason: "", completion }` on output.
+
 ## Custom guardrail
 
 Extend `Guardrail` and override `checkInput` and/or `checkOutput`. Both are async

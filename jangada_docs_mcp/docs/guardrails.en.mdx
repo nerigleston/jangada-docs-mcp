@@ -1,5 +1,5 @@
 ---
-title: "Scope guardrails"
+title: "Scope and personal data guardrails"
 description: "ScopeGuard keeps the LLM within a domain and blocks unwanted utterances — blocklist + judge LLM classifier. Refusal via Completion, on input and/or output, sync and async. Plain Python, no new dependency."
 ---
 
@@ -78,6 +78,40 @@ The refusal comes back as a normal `Completion` (`comp.text == message`), with
 - `complete`/`acomplete` and `parse`/`aparse`: input **and** output.
 - `stream`/`astream`: input **only** (an output guard would require buffering the
   whole stream). If blocked, the stream emits only the refusal message.
+
+## PIIGuard (personal data, LGPD)
+
+Detects personal data and masks it before it reaches the provider, or blocks the
+call. It uses regex and check digits, with no LLM and no dependency. Built-in
+kinds: `"cpf"`, `"cnpj"` (including the alphanumeric one), `"email"` and
+`"telefone"` (Brazilian phone with area code). Available since 1.16.0.
+
+```python
+from jangada_ai import LLM, PIIGuard
+
+llm = LLM("openai", "gpt-4o-mini", guardrails=[PIIGuard()])
+llm.complete("Meu CPF é 529.982.247-25 e o e-mail é ana@exemplo.com.br")
+# the model receives: "Meu CPF é [CPF] e o e-mail é [EMAIL]"
+```
+
+With `mode="redact"` (default) the call goes on with the masked text; the history
+you passed is not changed, and the masked text is what goes to the cache and to
+observability. With `mode="block"`, the call is refused
+(`comp.raw == {"guardrail": "dado pessoal na entrada: cpf"}`).
+
+| Parameter | Purpose |
+|---|---|
+| `detect` | Kinds to look for (default: all). |
+| `patterns` | Extra regexes, `{"matricula": r"MAT-\d{4}"}`. |
+| `mode` | `"redact"` (default) or `"block"`. |
+| `check` | `"input"` (default), `"output"` or `"both"`. |
+| `validate` | `True` (default): only CPF/CNPJ with valid check digits. |
+| `placeholder` | Mask format, default `"[{tipo}]"`. |
+
+On input it looks at `user` messages and tool results, which covers the `Agent`
+loop. On output, `Completion.text`. Outside the `LLM`: `PIIGuard().redact(text)`
+and `PIIGuard().find(text)`. Names and addresses are not detected; use
+`patterns=` for formats of your domain.
 
 ## Custom guardrail
 
