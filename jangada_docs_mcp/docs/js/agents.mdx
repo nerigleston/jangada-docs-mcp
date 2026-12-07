@@ -143,6 +143,43 @@ const r2 = await new Squad([pesquisador, escritor], { manager: gerente }).run("R
 `steps`: uma entrada por agente ou delegação com `role`, `usage`, `cost`,
 `costComplete` e `durationMs`.
 
+### Teto de custo (`maxCost`)
+
+`maxCost` (em US$) limita o gasto de uma execução. Depois de cada chamada ao
+modelo a lib soma o custo; se o total chegou ao teto e o modelo ainda pediu
+tools, o loop para sem executá-las e o resultado volta com
+`stoppedByBudget: true` (e um `console.warn`). Vale para `run` e `stream`.
+
+```ts
+import { Agent, LLM, Squad, tool } from "jangada-ai";
+import * as z from "zod";
+
+const buscar = tool({
+  name: "buscar",
+  description: "Busca um termo na base interna",
+  parameters: z.object({ termo: z.string() }),
+  execute: async ({ termo }) => `3 resultados para ${termo}`,
+});
+
+const llm = new LLM("openai", "gpt-4o-mini");
+const agente = new Agent(llm, { role: "Pesquisador", tools: [buscar], maxCost: 0.05 });
+
+const r = await agente.run("Levante tudo o que houver sobre jangadas");
+console.log(r.cost, r.stoppedByBudget);
+
+// teto compartilhado pelo time inteiro
+const time = new Squad([agente, new Agent(llm, { role: "Escritor" })], { maxCost: 0.1 });
+console.log((await time.run("Um parágrafo sobre jangadas.")).stoppedByBudget);
+```
+
+- A checagem é entre passos: o total pode passar do teto pelo custo de uma
+  chamada. Resposta final sem tools pendentes volta mesmo acima do teto.
+- Chamadas sem preço na tabela (`costComplete: false`) não contam.
+- Squad sequencial: cada agente roda com o que sobrou e os seguintes não rodam se
+  acabar. Hierárquico: o gerente conta o próprio gasto mais o das delegações, e
+  delegação pedida com o teto esgotado é recusada. `SquadResult.stoppedByBudget`
+  indica a parada; os `Agent` originais não mudam.
+
 ## plan
 
 `plan(llm, goal, { maxTasks })` decompõe um objetivo em tarefas com structured

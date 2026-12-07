@@ -145,6 +145,44 @@ const r2 = await new Squad([researcher, writer], { manager }).run("Summary on to
 `costComplete` and `steps`: one entry per agent or delegation with `role`,
 `usage`, `cost`, `costComplete` and `durationMs`.
 
+### Cost ceiling (`maxCost`)
+
+`maxCost` (in USD) caps the spend of one run. After each model call the lib adds
+up the cost; if the total reached the ceiling and the model still asked for
+tools, the loop stops without running them and the result comes back with
+`stoppedByBudget: true` (plus a `console.warn`). Works for `run` and `stream`.
+
+```ts
+import { Agent, LLM, Squad, tool } from "jangada-ai";
+import * as z from "zod";
+
+const search = tool({
+  name: "search",
+  description: "Searches the internal knowledge base",
+  parameters: z.object({ term: z.string() }),
+  execute: async ({ term }) => `3 results for ${term}`,
+});
+
+const llm = new LLM("openai", "gpt-4o-mini");
+const agent = new Agent(llm, { role: "Researcher", tools: [search], maxCost: 0.05 });
+
+const r = await agent.run("Find everything about jangadas");
+console.log(r.cost, r.stoppedByBudget);
+
+// one ceiling shared by the whole team
+const team = new Squad([agent, new Agent(llm, { role: "Writer" })], { maxCost: 0.1 });
+console.log((await team.run("A paragraph about jangadas.")).stoppedByBudget);
+```
+
+- The check runs between steps: the total can exceed the ceiling by the cost of
+  one call. A final answer with no pending tools is returned even above it.
+- Calls without a price in the table (`costComplete: false`) do not count.
+- Sequential Squad: each agent runs with what is left, and the next ones do not
+  run once it runs out. Hierarchical: the manager counts its own spend plus the
+  delegations', and a delegation requested after the ceiling is refused.
+  `SquadResult.stoppedByBudget` signals the stop; the original `Agent`s are not
+  modified.
+
 ## plan
 
 `plan(llm, goal, { maxTasks })` breaks a goal into tasks using structured

@@ -196,6 +196,42 @@ res = squad.run("Produce a summary about topic X.")
 
 Both `run` and `arun` aggregate the whole team's `usage`/`cost`.
 
+## Cost ceiling (`max_cost`)
+
+`max_cost` (in USD) caps the spend of one run. After each model call the lib
+adds up the cost; if the total reached the ceiling and the model still asked for
+tools, the loop stops **without running them** and the result comes back with
+`stopped_by_budget=True` (plus a `UserWarning`). Works for `run`, `arun` and
+`astream`.
+
+```python
+from jangada_ai import LLM, Agent, Squad
+
+def search(term: str) -> str:
+    "Searches the internal knowledge base."
+    return f"3 results for {term}"
+
+llm = LLM("openai", "gpt-4o-mini")
+agent = Agent(llm, role="Researcher", tools=[search], max_cost=0.05)
+
+res = agent.run("Find everything about jangadas")
+print(res.cost, res.stopped_by_budget)
+
+# one ceiling shared by the whole team
+squad = Squad([agent, Agent(llm, role="Writer")], max_cost=0.10)
+print(squad.run("Write a paragraph about jangadas.").stopped_by_budget)
+```
+
+- The check runs **between steps**: the total can exceed the ceiling by the cost
+  of one call. A final answer with no pending tools is returned even above it.
+- Calls without a price in the table (`cost_complete=False`) do not count. Prices
+  are approximate: use the ceiling against runaway loops, not as billing control.
+- **Sequential Squad**: each agent runs with what is left; once it runs out, the
+  next agents do not run. **Hierarchical**: the manager counts its own spend plus
+  the delegations', and a delegation requested after the ceiling is refused.
+- `SquadResult.stopped_by_budget` signals the stop. The original `Agent`s are not
+  modified.
+
 ## Planning
 
 `plan()` breaks a goal down into an ordered list of tasks (structured output):
