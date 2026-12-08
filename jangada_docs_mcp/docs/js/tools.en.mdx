@@ -108,6 +108,51 @@ Any other value (an object) goes raw to the SDK. On Mistral with native tools,
 forcing a tool by name throws `UnsupportedError`. Anthropic models that don't
 accept forced tool use also throw `UnsupportedError`.
 
+### `parallelToolCalls`
+
+With `parallelToolCalls: false` the model requests at most one tool call per
+response. Use it when one tool depends on the result of another. `undefined`
+(default) keeps the provider's behavior. Available since 1.5.0.
+
+```ts
+import { Agent, LLM, tool } from "jangada-ai";
+import * as z from "zod";
+
+const findCustomer = tool({
+  name: "find_customer",
+  description: "Returns the customer id by name",
+  parameters: z.object({ name: z.string() }),
+  execute: async () => "c-42",
+});
+const orders = tool({
+  name: "customer_orders",
+  description: "Lists a customer's orders by id",
+  parameters: z.object({ customerId: z.string() }),
+  execute: async () => "order 1001: delivered",
+});
+
+const llm = new LLM("openai", "gpt-4o-mini");
+const comp = await llm.complete("What is the status of Maria's last order?", {
+  tools: [findCustomer, orders],
+  parallelToolCalls: false,
+});
+console.log(comp.toolCalls.length); // at most 1
+
+// in the agent: one tool per step until the final answer
+const agent = new Agent(llm, { tools: [findCustomer, orders], parallelToolCalls: false });
+console.log((await agent.run("What is the status of Maria's last order?")).text);
+```
+
+Works on `complete()`, `streamComplete()`, `new Agent(...)` and `runAgent(...)`.
+Without `tools`, it is ignored.
+
+| Provider | What goes to the API |
+| --- | --- |
+| OpenAI, Azure, Groq, OpenRouter, DeepSeek, OmniRoute | `parallel_tool_calls` (chat.completions and Responses API) |
+| Anthropic | `tool_choice.disable_parallel_tool_use` (no change with tool choice `"none"`) |
+| Mistral | `parallel_tool_calls` on chat; dropped on the Conversations API |
+| Gemini, Vertex, Bedrock, Ollama | dropped (the API has no equivalent control) |
+
 ## Native tools
 
 ```ts

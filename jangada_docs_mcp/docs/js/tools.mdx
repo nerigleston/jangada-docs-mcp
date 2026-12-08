@@ -107,6 +107,51 @@ Qualquer outro valor (um objeto) vai cru para o SDK. Na Mistral com tools
 nativas, forçar uma tool pelo nome lança `UnsupportedError`. Modelos da
 Anthropic que não aceitam forced tool use também lançam `UnsupportedError`.
 
+### `parallelToolCalls`
+
+Com `parallelToolCalls: false` o modelo pede no máximo uma tool call por
+resposta. Use quando uma tool depende do resultado da outra. `undefined`
+(padrão) mantém o comportamento do provider. Disponível a partir da 1.5.0.
+
+```ts
+import { Agent, LLM, tool } from "jangada-ai";
+import * as z from "zod";
+
+const buscarCliente = tool({
+  name: "buscar_cliente",
+  description: "Retorna o id do cliente pelo nome",
+  parameters: z.object({ nome: z.string() }),
+  execute: async () => "c-42",
+});
+const pedidos = tool({
+  name: "pedidos_do_cliente",
+  description: "Lista os pedidos de um cliente pelo id",
+  parameters: z.object({ clienteId: z.string() }),
+  execute: async () => "pedido 1001: entregue",
+});
+
+const llm = new LLM("openai", "gpt-4o-mini");
+const comp = await llm.complete("Qual o status do último pedido da Maria?", {
+  tools: [buscarCliente, pedidos],
+  parallelToolCalls: false,
+});
+console.log(comp.toolCalls.length); // no máximo 1
+
+// no agente: uma tool por passo até a resposta final
+const agente = new Agent(llm, { tools: [buscarCliente, pedidos], parallelToolCalls: false });
+console.log((await agente.run("Qual o status do último pedido da Maria?")).text);
+```
+
+Vale em `complete()`, `streamComplete()`, `new Agent(...)` e `runAgent(...)`.
+Sem `tools`, é ignorado.
+
+| Provider | O que vai na API |
+| --- | --- |
+| OpenAI, Azure, Groq, OpenRouter, DeepSeek, OmniRoute | `parallel_tool_calls` (chat.completions e Responses API) |
+| Anthropic | `tool_choice.disable_parallel_tool_use` (com tool choice `"none"` nada muda) |
+| Mistral | `parallel_tool_calls` no chat; descartado na Conversations API |
+| Gemini, Vertex, Bedrock, Ollama | descartado (a API não tem controle equivalente) |
+
 ## Tools nativas
 
 ```ts

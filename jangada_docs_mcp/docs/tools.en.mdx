@@ -47,6 +47,45 @@ print(comp2.text)
 `tool_choice` controls the selection: `"auto"` (default), `"none"`, `"required"`, or
 the **name** of a tool to force it.
 
+## One tool call at a time (`parallel_tool_calls`)
+
+By default the model may request several tools in the same response. When one
+tool depends on the result of another (look up the customer, then their
+order), pass `parallel_tool_calls=False`: the model requests at most one tool
+call per response. `None` (default) keeps the provider's behavior. Available
+since 1.18.0.
+
+```python
+from jangada_ai import LLM
+
+def find_customer(name: str) -> str:
+    """Returns the customer id by name."""
+    return "c-42"
+
+def customer_orders(customer_id: str) -> str:
+    """Lists a customer's orders by id."""
+    return "order 1001: delivered"
+
+llm = LLM("openai", "gpt-4o-mini")
+comp = llm.complete(
+    "What is the status of Maria's last order?",
+    tools=[find_customer, customer_orders],
+    parallel_tool_calls=False,
+)
+print(len(comp.tool_calls))  # at most 1
+```
+
+Works on `complete`, `acomplete`, `stream_complete`, `astream_complete`,
+`Agent(..., parallel_tool_calls=False)` and `run_agent(..., parallel_tool_calls=False)`.
+Without `tools`, the parameter is ignored.
+
+| Provider | What goes to the API |
+| --- | --- |
+| OpenAI, Azure, Groq, OpenRouter, DeepSeek, OmniRoute | `parallel_tool_calls` (chat.completions and Responses API) |
+| Anthropic | `tool_choice.disable_parallel_tool_use` (no change with tool choice `"none"`) |
+| Mistral | `parallel_tool_calls` on chat; dropped on the Conversations API |
+| Gemini, Vertex, Bedrock, Ollama | dropped (the API has no equivalent control) |
+
 ## Pieces
 
 - `Completion.tool_calls`: list of `ToolCall(id, name, args)`.
