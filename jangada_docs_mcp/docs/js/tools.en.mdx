@@ -153,6 +153,43 @@ Without `tools`, it is ignored.
 | Mistral | `parallel_tool_calls` on chat; dropped on the Conversations API |
 | Gemini, Vertex, Bedrock, Ollama | dropped (the API has no equivalent control) |
 
+### `strict`
+
+With `strict: true` on the tool, the provider uses constrained decoding and the
+tool call arguments follow the JSON Schema exactly (no `"two"` in a numeric field).
+`undefined` (default) keeps the provider's behavior. Available since 1.6.0.
+
+```ts
+import { LLM, tool, toTool } from "jangada-ai";
+import * as z from "zod";
+
+const book = tool({
+  name: "book",
+  description: "Books a flight",
+  parameters: z.object({ destination: z.string(), passengers: z.number().int() }),
+  strict: true,
+  execute: async ({ destination, passengers }) => `booking for ${passengers} to ${destination}`,
+});
+
+const llm = new LLM("anthropic", "claude-opus-4-8");
+const comp = await llm.complete("Book a flight to Recife for two people.", {
+  tools: [book],
+});
+console.log(comp.toolCalls[0]?.args); // { destination: "Recife", passengers: 2 }
+
+// on an existing tool (or a { name, parameters } object):
+const strictTool = toTool({ name: "x", parameters: { type: "object", properties: {} } }, { strict: true });
+```
+
+The library adjusts the schema to what each API requires (`additionalProperties: false` on every object).
+
+| Provider | What goes to the API |
+| --- | --- |
+| Anthropic | `strict: true` on the tool; optional fields stay optional |
+| OpenAI, Azure, OpenRouter | `function.strict` (chat.completions) and `strict` (Responses API); every property goes into `required` |
+| Mistral | `function.strict` (chat and Conversations API); every property goes into `required` |
+| Groq, DeepSeek, OmniRoute, Gemini, Vertex, Bedrock, Ollama | dropped |
+
 ## Native tools
 
 ```ts

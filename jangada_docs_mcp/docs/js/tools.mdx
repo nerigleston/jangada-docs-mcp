@@ -152,6 +152,43 @@ Sem `tools`, é ignorado.
 | Mistral | `parallel_tool_calls` no chat; descartado na Conversations API |
 | Gemini, Vertex, Bedrock, Ollama | descartado (a API não tem controle equivalente) |
 
+### `strict`
+
+Com `strict: true` na tool, o provider usa decodificação restrita e os argumentos
+da tool call seguem o JSON Schema à risca (nada de `"dois"` num campo numérico).
+`undefined` (padrão) mantém o comportamento do provider. Disponível a partir da 1.6.0.
+
+```ts
+import { LLM, tool, toTool } from "jangada-ai";
+import * as z from "zod";
+
+const reservar = tool({
+  name: "reservar",
+  description: "Reserva um voo",
+  parameters: z.object({ destino: z.string(), passageiros: z.number().int() }),
+  strict: true,
+  execute: async ({ destino, passageiros }) => `reserva para ${passageiros} em ${destino}`,
+});
+
+const llm = new LLM("anthropic", "claude-opus-4-8");
+const comp = await llm.complete("Reserve um voo para Recife para duas pessoas.", {
+  tools: [reservar],
+});
+console.log(comp.toolCalls[0]?.args); // { destino: "Recife", passageiros: 2 }
+
+// numa tool que já existe (ou num objeto { name, parameters }):
+const estrita = toTool({ name: "x", parameters: { type: "object", properties: {} } }, { strict: true });
+```
+
+A lib ajusta o schema ao que cada API exige (`additionalProperties: false` em todo objeto).
+
+| Provider | O que vai na API |
+| --- | --- |
+| Anthropic | `strict: true` na tool; campos opcionais seguem opcionais |
+| OpenAI, Azure, OpenRouter | `function.strict` (chat.completions) e `strict` (Responses API); todas as propriedades entram em `required` |
+| Mistral | `function.strict` (chat e Conversations API); todas as propriedades entram em `required` |
+| Groq, DeepSeek, OmniRoute, Gemini, Vertex, Bedrock, Ollama | descartado |
+
 ## Tools nativas
 
 ```ts

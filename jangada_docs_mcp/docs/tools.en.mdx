@@ -86,6 +86,45 @@ Without `tools`, the parameter is ignored.
 | Mistral | `parallel_tool_calls` on chat; dropped on the Conversations API |
 | Gemini, Vertex, Bedrock, Ollama | dropped (the API has no equivalent control) |
 
+## Arguments always valid against the schema (`strict`)
+
+Without strict, the model sometimes sends `"two"` or `"2"` in an `integer` field,
+or leaves out a required field. With `strict=True` on the tool, the provider uses
+constrained decoding and the tool call arguments follow the JSON Schema exactly.
+Available since 1.19.0.
+
+```python
+from jangada_ai import LLM, to_tool
+
+def book(destination: str, passengers: int) -> str:
+    """Books a flight."""
+    return f"booking for {passengers} to {destination}"
+
+llm = LLM("anthropic", "claude-opus-4-8")
+comp = llm.complete(
+    "Book a flight to Recife for two people.",
+    tools=[to_tool(book, strict=True)],
+)
+for call in comp.tool_calls:
+    print(call.name, call.args)  # {"destination": "Recife", "passengers": 2}
+```
+
+`to_tool(spec, strict=True)` accepts a function, a Pydantic model, a dict or a
+`Tool`. In a dict, the `"strict": True` key does the same. `None` (default) keeps
+the provider's behavior and `False` is sent explicitly. The library adjusts the
+schema to what each API requires (`additionalProperties: false` on every object).
+It works the same in `Agent(tools=[to_tool(f, strict=True)])`.
+
+| Provider | What goes to the API |
+| --- | --- |
+| Anthropic | `strict: true` on the tool; optional fields stay optional |
+| OpenAI, Azure, OpenRouter | `function.strict` (chat.completions) and `strict` (Responses API); every property goes into `required` |
+| Mistral | `function.strict` (chat and Conversations API); every property goes into `required` |
+| Groq, DeepSeek, OmniRoute, Gemini, Vertex, Bedrock, Ollama | dropped (no such field, or only on a beta endpoint) |
+
+On OpenAI and Mistral, strict requires every property in `required`: a parameter
+with a default value is always sent by the model.
+
 ## Pieces
 
 - `Completion.tool_calls`: list of `ToolCall(id, name, args)`.
