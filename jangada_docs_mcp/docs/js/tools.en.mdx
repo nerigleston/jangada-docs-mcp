@@ -190,6 +190,49 @@ The library adjusts the schema to what each API requires (`additionalProperties:
 | Mistral | `function.strict` (chat and Conversations API); every property goes into `required` |
 | Groq, DeepSeek, OmniRoute, Gemini, Vertex, Bedrock, Ollama | dropped |
 
+### `inputExamples`
+
+Two or three argument examples teach the model to call a tool with a tricky
+format (dates, codes, nested objects) better than a long description. Each
+example must follow the tool schema. Available since 1.7.0.
+
+```ts
+import { LLM, tool, toTool } from "jangada-ai";
+import * as z from "zod";
+
+const schedule = tool({
+  name: "schedule",
+  description: "Schedules an appointment. date in YYYY-MM-DD format",
+  parameters: z.object({
+    patient: z.string(),
+    date: z.string(),
+    shift: z.enum(["morning", "afternoon"]).optional(),
+  }),
+  inputExamples: [
+    { patient: "Ana Souza", date: "2026-12-15" },
+    { patient: "João Lima", date: "2027-01-08", shift: "afternoon" },
+  ],
+  execute: async ({ patient, date }) => `appointment for ${patient} on ${date}`,
+});
+
+const llm = new LLM("anthropic", "claude-opus-4-8");
+const comp = await llm.complete("Book Maria Alves for December 20 in the afternoon.", {
+  tools: [schedule],
+});
+console.log(comp.toolCalls[0]?.args); // { patient: "Maria Alves", date: "2026-12-20", shift: "afternoon" }
+
+// on an existing tool (or a { name, parameters } object):
+const withExamples = toTool(schedule, { inputExamples: [{ patient: "Ana", date: "2026-12-15" }] });
+```
+
+In an object, the `inputExamples` and `input_examples` keys do the same. Each
+example costs input tokens (about 100 per simple example).
+
+| Provider | What goes to the API |
+| --- | --- |
+| Anthropic | native `input_examples` field on the tool; the description stays untouched |
+| OpenAI, Azure, OpenRouter, Groq, DeepSeek, OmniRoute, Mistral, Gemini, Vertex, Bedrock, Ollama | the examples are appended to the `description`, one JSON per line, after `Exemplos de entrada:` |
+
 ## Native tools
 
 ```ts

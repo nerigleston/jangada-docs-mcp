@@ -125,6 +125,43 @@ It works the same in `Agent(tools=[to_tool(f, strict=True)])`.
 On OpenAI and Mistral, strict requires every property in `required`: a parameter
 with a default value is always sent by the model.
 
+## Input examples (`input_examples`)
+
+For tools with tricky formats (dates, codes, nested objects, optional
+parameters), two or three argument examples teach the model more than a long
+description. Pass `input_examples=` with a list of dicts, each holding the
+arguments of one valid call. Available since 1.20.0.
+
+```python
+from jangada_ai import LLM, to_tool
+
+def schedule(patient: str, date: str, shift: str = "morning") -> str:
+    """Schedules an appointment. `date` in YYYY-MM-DD format."""
+    return f"appointment for {patient} on {date} ({shift})"
+
+my_tool = to_tool(schedule, input_examples=[
+    {"patient": "Ana Souza", "date": "2026-12-15"},
+    {"patient": "João Lima", "date": "2027-01-08", "shift": "afternoon"},
+])
+
+llm = LLM("anthropic", "claude-opus-4-8")
+comp = llm.complete("Book Maria Alves for December 20 in the afternoon.",
+                    tools=[my_tool])
+for call in comp.tool_calls:
+    print(call.name, call.args)  # {"patient": "Maria Alves", "date": "2026-12-20", "shift": "afternoon"}
+```
+
+`to_tool(spec, input_examples=[...])` accepts a function, a Pydantic model, a
+dict or a `Tool`, and combines with `strict=True`. In a dict, the
+`"input_examples"` key does the same. Each example must follow the tool schema
+(Anthropic returns 400 for an invalid one) and costs input tokens, about 100 per
+simple example: two or three are enough. It works the same in `Agent(tools=[...])`.
+
+| Provider | What goes to the API |
+| --- | --- |
+| Anthropic | native `input_examples` field on the tool; the description stays untouched |
+| OpenAI, Azure, OpenRouter, Groq, DeepSeek, OmniRoute, Mistral, Gemini, Vertex, Bedrock, Ollama | the examples are appended to the `description`, one JSON per line, after `Exemplos de entrada:` |
+
 ## Pieces
 
 - `Completion.tool_calls`: list of `ToolCall(id, name, args)`.

@@ -189,6 +189,49 @@ A lib ajusta o schema ao que cada API exige (`additionalProperties: false` em to
 | Mistral | `function.strict` (chat e Conversations API); todas as propriedades entram em `required` |
 | Groq, DeepSeek, OmniRoute, Gemini, Vertex, Bedrock, Ollama | descartado |
 
+### `inputExamples`
+
+Dois ou três exemplos de argumentos ensinam o modelo a chamar uma tool com
+formato chato (datas, códigos, objetos aninhados) melhor do que uma descrição
+longa. Cada exemplo precisa seguir o schema da tool. Disponível a partir da 1.7.0.
+
+```ts
+import { LLM, tool, toTool } from "jangada-ai";
+import * as z from "zod";
+
+const agendar = tool({
+  name: "agendar",
+  description: "Agenda uma consulta. data no formato AAAA-MM-DD",
+  parameters: z.object({
+    paciente: z.string(),
+    data: z.string(),
+    turno: z.enum(["manha", "tarde"]).optional(),
+  }),
+  inputExamples: [
+    { paciente: "Ana Souza", data: "2026-12-15" },
+    { paciente: "João Lima", data: "2027-01-08", turno: "tarde" },
+  ],
+  execute: async ({ paciente, data }) => `consulta de ${paciente} em ${data}`,
+});
+
+const llm = new LLM("anthropic", "claude-opus-4-8");
+const comp = await llm.complete("Marque a Maria Alves para dia 20 de dezembro à tarde.", {
+  tools: [agendar],
+});
+console.log(comp.toolCalls[0]?.args); // { paciente: "Maria Alves", data: "2026-12-20", turno: "tarde" }
+
+// numa tool que já existe (ou num objeto { name, parameters }):
+const comExemplos = toTool(agendar, { inputExamples: [{ paciente: "Ana", data: "2026-12-15" }] });
+```
+
+Num objeto, as chaves `inputExamples` e `input_examples` fazem o mesmo. Cada
+exemplo custa tokens de entrada (uns 100 por exemplo simples).
+
+| Provider | O que vai na API |
+| --- | --- |
+| Anthropic | campo nativo `input_examples` na tool; a descrição fica intacta |
+| OpenAI, Azure, OpenRouter, Groq, DeepSeek, OmniRoute, Mistral, Gemini, Vertex, Bedrock, Ollama | os exemplos entram no fim da `description`, um JSON por linha, depois de `Exemplos de entrada:` |
+
 ## Tools nativas
 
 ```ts
