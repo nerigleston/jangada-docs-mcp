@@ -145,6 +145,21 @@ rag = RAG(LLM("openai", "text-embedding-3-small"), InMemoryVectorStore())
 agente = Agent(llm, role="Suporte", memory=RAGMemory(rag, k=3))
 ```
 
+## Agent Skills (`skills=`)
+
+`skills=` dá ao agente pastas no formato aberto `SKILL.md`. O modelo vê só o nome
+e a descrição de cada skill e carrega as instruções com a tool `load_skill`
+quando precisa.
+
+```python
+from jangada_ai import LLM, Agent
+
+agente = Agent(LLM("openai", "gpt-4o-mini"), role="Assistente fiscal", skills="./skills")
+print(agente.run("Confira esta NF-e: item com CFOP 5102.").text)
+```
+
+Formato, validação e uso sem o `Agent` em [Agent Skills](/docs/skills).
+
 ## Squad — vários agentes colaborando
 
 `Squad` orquestra um time de agentes. Dois processos:

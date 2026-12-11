@@ -37,6 +37,7 @@
     "cloud",
     "cloud-cli",
     "agents",
+    "skills",
     "interactions",
     "guardrails",
     "observability",

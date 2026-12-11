@@ -1,0 +1,163 @@
+---
+title: "Agent Skills (SKILL.md)"
+description: "Agent(skills=...) loads folders in the open SKILL.md format: the model sees name and description and reads the instructions with the load_skill tool only when it needs them. Python and JS, no new dependency."
+---
+
+A *skill* is a folder with specialized instructions that the agent loads only
+when it needs them. The format is the open
+[Agent Skills](https://agentskills.io/specification) specification: a `SKILL.md`
+file with YAML frontmatter (`name` and `description`) followed by Markdown
+instructions, plus optional files (`references/`, `scripts/`, `assets/`). The
+same folders work in other tools that adopt the format.
+
+Available since 1.21.0 (Python) and 1.8.0 (`jangada-ai` on npm).
+
+## How it works
+
+Loading is progressive, so the context is not spent on what won't be used:
+
+1. The model sees only the **name and description** of each skill, in the agent's system prompt.
+2. When the task matches a skill, it calls the `load_skill(name)` tool and gets
+   the full `SKILL.md` instructions and the list of files in the folder.
+3. If the instructions mention a file, it calls `load_skill(name, file="references/x.md")`.
+
+jangada only **reads** text files inside the skill folder. It never runs the
+skill's scripts, and paths that leave the folder (`../`, absolute paths) are
+refused.
+
+## Skill layout
+
+```
+skills/
+└── nota-fiscal/
+    ├── SKILL.md
+    └── references/
+        └── cfop.md
+```
+
+`skills/nota-fiscal/SKILL.md`:
+
+```markdown
+---
+name: nota-fiscal
+description: Checks Brazilian electronic invoices (NF-e). Use when the user sends an NF-e or asks about CFOP codes.
+license: MIT
+metadata:
+  author: my-company
+  version: "1.0"
+---
+# NF-e check
+
+1. Check that the issuer CNPJ has 14 digits.
+2. Check each item's CFOP in the [table](references/cfop.md).
+3. Answer with a list of issues, or "NF-e has no issues".
+```
+
+Format rules, validated on load:
+
+- `name`: 1 to 64 characters, lowercase letters, digits and hyphens, no hyphen
+  at the start, at the end or repeated. Must match the folder name.
+- `description`: required, up to 1024 characters. Say what the skill does and
+  when to use it: that's all the model sees before deciding.
+- Optional: `license`, `compatibility`, `metadata` (text map) and
+  `allowed-tools`. jangada reads these fields and keeps them on the `Skill`
+  object, but does not enforce `allowed-tools`.
+
+## With `Agent`
+
+```python
+from jangada_ai import LLM, Agent
+
+agent = Agent(
+    LLM("openai", "gpt-4o-mini"),
+    role="Tax assistant",
+    skills="./skills",          # folder with several skills, or one skill folder
+)
+res = agent.run("Check this NF-e: issuer 12.345.678/0001-90, item with CFOP 5102.")
+print(res.text)
+
+# what the model loaded
+for step in res.tool_trace:
+    print(step["call"].name, step["call"].args)
+```
+
+`skills=` accepts a path, a list of paths or `Skill` objects. The `load_skill`
+tool is added next to your `tools=` and works in `run`, `arun` and `astream`.
+
+## Loading and building skills by hand
+
+```python
+from jangada_ai import Skill, load_skills
+
+skills = load_skills("./skills")                 # every subfolder with SKILL.md
+one = Skill.from_dir("./skills/nota-fiscal")     # a single folder
+print(one.name, one.description, one.metadata)
+print(one.list_files())                          # ['references/cfop.md']
+print(one.read_file("references/cfop.md"))
+
+# skill without a folder, with in-memory files
+in_memory = Skill.from_markdown(
+    open("./skills/nota-fiscal/SKILL.md", encoding="utf-8").read(),
+    files={"references/cfop.md": "5102: sale of goods"},
+)
+```
+
+Duplicate names, a `name` different from the folder name and invalid
+frontmatter raise `ValueError`.
+
+## Without `Agent` (your own loop with `complete`)
+
+`skills_prompt()` builds the system prompt snippet and `skill_tool()` returns
+the `load_skill` function. Use both in your own tool calling loop:
+
+```python
+from jangada_ai import LLM, Message, load_skills, skill_tool, skills_prompt
+
+skills = load_skills("./skills")
+load_skill = skill_tool(skills)
+llm = LLM("anthropic", "claude-sonnet-4-6")
+
+history = [Message("user", "What is the CFOP for an in-state sale?")]
+for _ in range(5):
+    comp = llm.complete(None, history=history, system=skills_prompt(skills),
+                        tools=[load_skill])
+    if not comp.tool_calls:
+        break
+    history.append(comp.assistant_message())
+    history.append(Message.tool_results(
+        *[c.result(load_skill(**c.args)) for c in comp.tool_calls]
+    ))
+print(comp.text)
+```
+
+## JavaScript / TypeScript
+
+On npm the core does not read the disk (it runs on edge), so folders are read
+by `loadSkills()` from `jangada-ai/node`. On edge, build skills with
+`Skill.fromMarkdown()` and pass the files in `files`.
+
+```ts
+import { Agent, LLM } from "jangada-ai";
+import { loadSkills } from "jangada-ai/node";
+
+const skills = await loadSkills("./skills");
+const agent = new Agent(new LLM("openai", "gpt-4o-mini"), {
+  role: "Tax assistant",
+  skills,
+});
+const r = await agent.run("Check this NF-e: item with CFOP 5102.");
+console.log(r.text, r.toolTrace);
+```
+
+`skillsPrompt(skills)` and `skillTool(skills)` play the same role as in Python.
+
+## Limits
+
+- Files larger than 100 thousand characters are truncated when read.
+- A skill's file list goes up to 200 entries; files and folders starting with
+  `.` are skipped.
+- A file that is not UTF-8 text comes back as a tool error.
+- The frontmatter parser covers what the spec uses (scalars, quotes, `|` and
+  `>` blocks, the `metadata` map), not full YAML.
+
+See also [Agents and teams](/en/docs/agents) and [Tools](/en/docs/tools).

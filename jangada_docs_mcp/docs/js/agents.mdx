@@ -110,6 +110,33 @@ const suporte = new Agent(llm, { role: "Suporte", memory: new RAGMemory(rag, { k
 formato do Agent Card do A2A (`protocolVersion` `"0.3.0"`, `skills` a partir das
 tools). Para servir o agente por HTTP, veja [A2A](/docs/js/a2a).
 
+### Agent Skills (`skills`)
+
+`skills` recebe skills no formato aberto `SKILL.md`. O modelo vê só nome e
+descrição e carrega as instruções com a tool `load_skill` quando precisa. O
+núcleo não lê disco: leia pastas com `loadSkills()` de `jangada-ai/node`, ou
+monte com `Skill.fromMarkdown(texto, { files })` em edge.
+
+```ts
+import { Agent, LLM, Skill } from "jangada-ai";
+import { loadSkills } from "jangada-ai/node";
+
+const skills = await loadSkills("./skills"); // pasta com várias skills
+const fiscal = new Agent(new LLM("openai", "gpt-4o-mini"), {
+  role: "Assistente fiscal",
+  skills,
+});
+console.log((await fiscal.run("Confira esta NF-e: item com CFOP 5102.")).text);
+
+// em edge, sem disco
+const emMemoria = Skill.fromMarkdown(textoDoSkillMd, {
+  files: { "references/cfop.md": "5102: venda dentro do estado" },
+});
+```
+
+`skillsPrompt(skills)` e `skillTool(skills)` servem para um loop próprio. Detalhes
+do formato em [Agent Skills](/docs/skills).
+
 ## Squad
 
 `Squad` coordena vários agentes. O padrão é sequencial: cada agente recebe a
