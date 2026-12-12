@@ -1,6 +1,6 @@
 ---
 title: "Avaliação (evals)"
-description: "Datasets, Evaluators e Experiments: meça qualidade e compare modelos por score × custo × latência. Heurística (Evaluator.fn) + juiz LLM (Evaluator.judge); roda offline e, com push=True, aparece no painel (Experiments/Datasets)."
+description: "Datasets, Evaluators e Experiments: meça qualidade e compare modelos por score × custo × latência. Heurística (Evaluator.fn), juiz LLM (Evaluator.judge) e trajetória de tools (Evaluator.trajectory); roda offline e, com push=True, aparece no painel (Experiments/Datasets)."
 ---
 
 A lib promete **trocar provider/modelo sem mudar o código**. As _evals_ são a
@@ -68,6 +68,93 @@ util = Evaluator.judge(
     "A resposta responde à pergunta de forma correta e útil? score de 0 a 1.",
     judge=LLM("openai", "gpt-4o-mini"),  # juiz barato, separado do alvo
 )
+```
+
+### Trajetória de tools (`Evaluator.trajectory`)
+
+Num agente, acertar a resposta não basta: ele precisa ter chamado as tools
+certas. `Evaluator.trajectory` compara as tools chamadas com a trajetória
+esperada. Lê o `tool_trace` do `AgentResult` (e do `run_agent`) e, num
+`Completion` comum, os `tool_calls`. Roda local, sem rede. A nota é 1.0 ou 0.0 e,
+quando falha, o `comment` mostra o esperado e o chamado.
+
+```python
+from jangada_ai import LLM, Agent
+from jangada_ai.eval import Dataset, Evaluator, evaluate
+
+
+def buscar_pedido(numero: str) -> str:
+    "Busca o status de um pedido pelo número."
+    return f"pedido {numero}: enviado em 10/12"
+
+
+def calcular_frete(cep: str) -> str:
+    "Calcula o frete para um CEP."
+    return "R$ 20,00"
+
+
+agente = Agent(
+    LLM("openai", "gpt-4o-mini"),
+    role="atendente",
+    goal="responder dúvidas sobre pedidos",
+    tools=[buscar_pedido, calcular_frete],
+)
+
+ds = Dataset.from_records([
+    {"inputs": {"q": "Cadê o pedido 42?"},
+     "reference": [{"name": "buscar_pedido", "args": {"numero": "42"}}]},
+    {"inputs": {"q": "Quanto custa o frete para 01000-000?"},
+     "reference": ["calcular_frete"]},
+])
+
+res = evaluate(
+    ds,
+    target=lambda ex: agente.run(ex.inputs["q"]),   # AgentResult
+    evaluators=[
+        Evaluator.trajectory("chamou_certo", mode="superset"),
+        Evaluator.trajectory("sem_extras", mode="subset"),
+    ],
+)
+print(res.summary())
+```
+
+`expected` é uma lista de nomes ou de `{"name": ..., "args": {...}}`. Os `args`
+casam parcialmente: cada chave informada precisa ter o mesmo valor, e argumentos
+a mais são aceitos. Sem `expected`, vale o `reference` do exemplo (como acima).
+
+| `mode` | Passa quando |
+|--------|--------------|
+| `"strict"` (padrão) | as mesmas chamadas, na mesma ordem, sem extras |
+| `"unordered"` | as mesmas chamadas, em qualquer ordem |
+| `"in_order"` | as esperadas aparecem nessa ordem; extras no meio são aceitas |
+| `"superset"` | chamou todas as esperadas; extras são aceitas |
+| `"subset"` | não chamou nada fora das esperadas |
+
+No JavaScript (`jangada-ai/eval`), as opções vão num objeto e o trace é o `toolTrace`:
+
+```ts
+import { Agent, LLM, tool } from "jangada-ai";
+import { Dataset, Evaluator, evaluate } from "jangada-ai/eval";
+import * as z from "zod";
+
+const buscarPedido = tool({
+  name: "buscar_pedido",
+  description: "Busca o status de um pedido pelo número.",
+  parameters: z.object({ numero: z.string() }),
+  execute: ({ numero }) => `pedido ${numero}: enviado em 10/12`,
+});
+
+const agente = new Agent(new LLM("openai", "gpt-4o-mini"), { tools: [buscarPedido] });
+
+const ds = Dataset.fromRecords([
+  { inputs: { q: "Cadê o pedido 42?" }, reference: [{ name: "buscar_pedido", args: { numero: "42" } }] },
+]);
+
+const res = await evaluate(ds, (ex) => agente.run(String(ex.inputs.q)), [
+  Evaluator.trajectory("chamou_certo", { mode: "superset" }),
+  Evaluator.trajectory("ordem", { expected: ["buscar_pedido"], mode: "in_order" }),
+]);
+console.log(res.aggregate);
 ```
 
 ## 3. evaluate() — rodar e agregar
