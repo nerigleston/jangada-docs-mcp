@@ -50,6 +50,76 @@ LLM(
 Os erros são normalizados (com `status_code`) — veja [Erros](/docs/errors). Para o
 custo agregado entre candidatos, veja [Custo e tokens](/docs/cost).
 
+## Circuit breaker (1.23.0)
+
+Sem breaker, toda chamada tenta o primário de novo, com todos os retries e
+backoffs, mesmo que ele esteja fora do ar há minutos. Com `circuit_breaker=`, depois
+de `failures` falhas seguidas de um candidato o circuito dele abre e as próximas
+chamadas vão direto para o próximo candidato durante `cooldown` segundos.
+
+```python
+from jangada_ai import LLM, CircuitBreaker
+from jangada_ai.errors import CircuitOpenError
+
+breaker = CircuitBreaker(failures=3, cooldown=30)
+
+llm = LLM(
+    "openai", "gpt-4o-mini",
+    circuit_breaker=breaker,
+    fallbacks=[LLM("anthropic", "claude-haiku-4-5-20251001")],
+)
+
+try:
+    resp = llm.complete("Resuma em uma frase: o que é um circuit breaker?")
+    print(resp.provider, resp.text)
+except CircuitOpenError as e:
+    print("todos os candidatos com o circuito aberto:", e)
+
+print(breaker.state("openai:gpt-4o-mini"))  # "closed", "open" ou "half_open"
+```
+
+Como funciona:
+
+- Uma falha é contada **depois dos retries** do candidato: `max_retries=2` com três
+  erros 503 conta como uma falha só.
+- Contam os erros de `count_on` (padrão `errors.TRANSIENT`: rate limit, timeout,
+  conexão e 5xx). Auth e bad request não contam.
+- Passado o `cooldown`, o circuito fica meio aberto (`"half_open"`): a próxima
+  chamada testa o candidato. Sucesso fecha o circuito; falha abre de novo por mais
+  um `cooldown`.
+- Se todos os candidatos estiverem com o circuito aberto, a chamada levanta
+  `CircuitOpenError` sem ir ao provider. Ele não entra em `TRANSIENT` nem em
+  `DEFAULT_FAILOVER`.
+- O breaker do `LLM` principal vale para os fallbacks que não têm um próprio.
+- O estado fica no objeto `CircuitBreaker`, por chave `"provider:name"` (o `name`
+  do `LLM` é o modelo, se não for passado), e pode ser compartilhado por vários
+  `LLM`. Para duas chaves de API do mesmo modelo, dê um `name=` diferente a cada um.
+- `circuit_breaker=True` usa os padrões (3 falhas, 30 s). Vale em `complete`,
+  `parse`, `stream`, `stream_complete`, `transcribe` e nas versões async.
+- O estado vive na memória do processo. Em Lambda ou em vários workers, cada
+  processo tem o seu.
+
+No JavaScript, o cooldown é em milissegundos:
+
+```ts
+import { CircuitBreaker, CircuitOpenError, LLM } from "jangada-ai";
+
+const breaker = new CircuitBreaker({ failures: 3, cooldownMs: 30_000 });
+const llm = new LLM("openai", "gpt-4o-mini", {
+  circuitBreaker: breaker,
+  fallbacks: [new LLM("anthropic", "claude-haiku-4-5-20251001")],
+});
+
+try {
+  const resp = await llm.complete("Resuma em uma frase: o que é um circuit breaker?");
+  console.log(resp.provider, resp.text);
+} catch (e) {
+  if (e instanceof CircuitOpenError) console.log("todos os candidatos com o circuito aberto");
+  else throw e;
+}
+console.log(breaker.state("openai:gpt-4o-mini"));
+```
+
 ## O que mudou na 1.9.0
 
 - Quando todos os candidatos falham, o erro final é enviado à
