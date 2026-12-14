@@ -88,6 +88,83 @@ URL defaults to `https://jangada.dev.br/prices.json` (override with `url=` or th
   print(res.detections, res.cost)
   ```
 
+## Spend cap per time window (Budget, 1.24.0)
+
+`LLM(..., budget=Budget(max_cost=5.0, per="day"))` adds up the `cost` of each call
+and, once the window's spend reaches the cap, the next calls raise
+`BudgetExceededError` without reaching the provider. The window (`"minute"`,
+`"hour"`, `"day"`, `"week"` or `"month"`, always UTC) rolls over on its own and the
+spend goes back to zero. Without `per`, the cap lasts for the object's lifetime. A
+number works too: `budget=2.0`.
+
+```python
+from jangada_ai import LLM, Budget
+from jangada_ai.errors import BudgetExceededError
+
+budget = Budget(max_cost=1.00, per="day")
+llm = LLM("openai", "gpt-4o-mini", budget=budget)
+
+try:
+    resp = llm.complete("In one sentence: what is a budget?")
+    print(resp.text, resp.cost)
+except BudgetExceededError as e:
+    print("daily cap reached:", e)
+
+print(f"spent today: US$ {budget.spent():.4f}, left US$ {budget.remaining():.4f}")
+```
+
+**Per user or tenant.** `key=` takes a no-argument function that returns the key
+of the current call. With a `ContextVar` filled by your app's middleware, each
+user gets their own cap on the same `LLM`:
+
+```python
+import contextvars
+from jangada_ai import LLM, Budget
+
+current_user = contextvars.ContextVar("current_user", default=None)
+llm = LLM("openai", "gpt-4o-mini",
+          budget=Budget(max_cost=0.50, per="day", key=current_user.get))
+
+current_user.set("customer-42")
+llm.complete("Hi")
+print(llm.budget.spent("customer-42"))
+```
+
+Good to know:
+
+- The check happens **before** the call and the cost is only known **after**: the
+  last call of the window may go slightly over the cap.
+- Calls to models without a price (`cost=None`) don't count.
+- Works in `complete`, `parse`, `stream_complete`, `transcribe` and the async
+  versions. `stream`/`astream` (text only, no usage) are blocked when over the cap
+  but don't add up. Cache hits neither count nor get blocked.
+- The cap belongs to the `LLM` you call; fallbacks share the same count. Clones and
+  several `LLM`s can share one `Budget`.
+- `BudgetExceededError` is outside retry and failover.
+- State lives in memory, per process. With several workers, each has its own.
+- For a cap per agent run, use `Agent(max_cost=...)` ([Agents](/en/docs/agents)).
+
+In JavaScript, `key` can read an `AsyncLocalStorage`:
+
+```ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { Budget, BudgetExceededError, LLM } from "jangada-ai";
+
+const user = new AsyncLocalStorage<string>();
+const budget = new Budget({ maxCost: 0.5, per: "day", key: () => user.getStore() });
+const llm = new LLM("openai", "gpt-4o-mini", { budget });
+
+await user.run("customer-42", async () => {
+  try {
+    await llm.complete("Hi");
+  } catch (e) {
+    if (e instanceof BudgetExceededError) console.log("daily cap reached");
+    else throw e;
+  }
+});
+console.log(budget.spent("customer-42"), budget.resetsInMs());
+```
+
 ## Where this shows up
 
 - `Completion.cost` / `Completion.usage` on every call.
