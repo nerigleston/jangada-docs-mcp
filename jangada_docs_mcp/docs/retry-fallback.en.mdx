@@ -46,6 +46,7 @@ LLM(
     retry_on=None,          # default: errors.DEFAULT_FAILOVER
     backoff_on=None,        # default: errors.TRANSIENT
     fallbacks=[backup],
+    first_token_timeout=None,  # seconds until the first stream chunk (see below)
 )
 ```
 
@@ -120,6 +121,67 @@ try {
   else throw e;
 }
 console.log(breaker.state("openai:gpt-4o-mini"));
+```
+
+## Time to first token in streaming (1.25.0)
+
+In streaming, retry and fallback only apply until the first chunk arrives. If the
+provider accepts the connection and then sends nothing, the user stares at an empty
+screen until the SDK timeout. With `first_token_timeout=` (seconds), jangada gives
+up on the attempt when the first chunk does not arrive in time and raises
+`APITimeoutError`, which follows the usual policy: retry on the same candidate,
+then fall back.
+
+```python
+from jangada_ai import LLM
+from jangada_ai.errors import APITimeoutError
+
+llm = LLM(
+    "openai", "gpt-4o-mini",
+    max_retries=0,              # on timeout, go straight to the backup
+    first_token_timeout=3,      # seconds until the first chunk
+    fallbacks=[LLM("anthropic", "claude-haiku-4-5-20251001")],
+)
+
+try:
+    for chunk in llm.stream("Explain token streaming in three sentences."):
+        print(chunk, end="", flush=True)
+    print()
+except APITimeoutError as e:
+    print("no candidate answered in time:", e)
+```
+
+How it works:
+
+- Applies to `stream`, `astream`, `stream_complete` and `astream_complete`. The
+  deadline only covers the first chunk (or event); after that the stream runs with
+  no limit.
+- A fallback with its own value uses it; without one, it inherits the main `LLM`'s.
+- A timeout counts as a failure in the circuit breaker, so a provider that always
+  hangs ends up skipped.
+- `complete`/`parse` do not use this deadline. For them, set the SDK timeout in the
+  constructor (e.g. `LLM("openai", "gpt-4o-mini", timeout=20)`).
+
+In JavaScript the deadline is in milliseconds and the attempt is aborted through the
+`AbortSignal`:
+
+```ts
+import { APITimeoutError, LLM } from "jangada-ai";
+
+const llm = new LLM("openai", "gpt-4o-mini", {
+  maxRetries: 0,
+  firstTokenTimeoutMs: 3000,
+  fallbacks: [new LLM("anthropic", "claude-haiku-4-5-20251001")],
+});
+
+try {
+  for await (const chunk of llm.stream("Explain token streaming in three sentences.")) {
+    process.stdout.write(chunk);
+  }
+} catch (e) {
+  if (e instanceof APITimeoutError) console.log("no candidate answered in time");
+  else throw e;
+}
 ```
 
 ## What changed in 1.9.0
