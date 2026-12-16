@@ -47,6 +47,7 @@ LLM(
     backoff_on=None,        # default: errors.TRANSIENT
     fallbacks=[backup],
     first_token_timeout=None,  # seconds until the first stream chunk (see below)
+    chunk_timeout=None,     # max seconds between stream chunks (see below)
 )
 ```
 
@@ -180,6 +181,69 @@ try {
   }
 } catch (e) {
   if (e instanceof APITimeoutError) console.log("no candidate answered in time");
+  else throw e;
+}
+```
+
+## Inter-chunk timeout in streaming (1.26.0)
+
+`first_token_timeout` covers a provider that never starts. The other case is a
+stream that starts and stalls halfway: part of the answer arrived and the connection
+stays open with nothing else coming. With `chunk_timeout=` (seconds), jangada gives
+up when the gap between two chunks exceeds the limit and raises `APITimeoutError` to
+whoever is consuming the stream.
+
+```python
+from jangada_ai import LLM
+from jangada_ai.errors import APITimeoutError
+
+llm = LLM(
+    "openai", "gpt-4o-mini",
+    first_token_timeout=3,  # until the 1st chunk: on timeout, tries the fallback
+    chunk_timeout=10,       # between chunks: on timeout, tells the consumer
+    fallbacks=[LLM("anthropic", "claude-haiku-4-5-20251001")],
+)
+
+text = []
+try:
+    for chunk in llm.stream("Write a paragraph about the jangada rafts of Ceará."):
+        text.append(chunk)
+        print(chunk, end="", flush=True)
+    print()
+except APITimeoutError as e:
+    print("\n[stream stalled]", e)
+    print("received so far:", "".join(text))
+```
+
+How it works:
+
+- Applies to `stream`, `astream`, `stream_complete` and `astream_complete`, from the
+  second chunk (or event) on. The first one is covered by `first_token_timeout`.
+- There is no retry or fallback once text has gone out: the error goes straight to
+  the consumer, who keeps what was already received.
+- A timeout counts as a failure in the circuit breaker, so a provider that stalls
+  midway gets skipped on the next calls.
+- A fallback with its own value wins; without one, it inherits the main `LLM`'s.
+
+In JavaScript the option is `chunkTimeoutMs`, in milliseconds, and the stream is
+aborted through the `AbortSignal`:
+
+```ts
+import { APITimeoutError, LLM } from "jangada-ai";
+
+const llm = new LLM("openai", "gpt-4o-mini", {
+  firstTokenTimeoutMs: 3000,
+  chunkTimeoutMs: 10_000,
+});
+
+let text = "";
+try {
+  for await (const chunk of llm.stream("Write a paragraph about the jangada rafts of Ceará.")) {
+    text += chunk;
+    process.stdout.write(chunk);
+  }
+} catch (e) {
+  if (e instanceof APITimeoutError) console.log("\n[stream stalled]", text.length, "characters");
   else throw e;
 }
 ```
