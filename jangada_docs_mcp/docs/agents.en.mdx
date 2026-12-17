@@ -247,6 +247,39 @@ print(squad.run("Write a paragraph about jangadas.").stopped_by_budget)
 - `SquadResult.stopped_by_budget` signals the stop. The original `Agent`s are not
   modified.
 
+## Per-tool deadline (`tool_timeout`)
+
+`tool_timeout` (seconds) bounds each tool call of the agent (function tool or
+MCP). If the tool does not finish in time, the model gets an error tool_result
+("excedeu o prazo") and the loop goes on: it can try another path or answer with
+what it has. Works in `run`, `arun` and `astream`.
+
+```python
+import time
+
+from jangada_ai import LLM, Agent
+
+def consultar_estoque(sku: str) -> str:
+    "Checks a product's stock in the ERP."
+    time.sleep(30)  # ERP hanging
+    return "12 units"
+
+agente = Agent(LLM("openai", "gpt-4o-mini"), role="Support",
+               tools=[consultar_estoque], tool_timeout=5)
+
+res = agente.run("Is SKU A-100 in stock?")
+print(res.tool_trace[0]["is_error"], res.tool_trace[0]["result"])
+# True tool consultar_estoque excedeu o prazo de 5s (tool_timeout) e foi interrompida
+print(res.text)
+```
+
+- Async tools and MCP calls are cancelled when the deadline passes.
+- Sync tools run in a thread with a deadline: the library stops waiting, but the
+  thread is not killed and finishes on its own. Side effects may happen after the
+  error.
+- A `TimeoutError` raised by the tool itself is still a regular tool error.
+- `None` (default) = no deadline. Zero or negative raises `ValueError`.
+
 ## Planning
 
 `plan()` breaks a goal down into an ordered list of tasks (structured output):

@@ -244,6 +244,38 @@ print(squad.run("Escreva um parágrafo sobre jangadas.").stopped_by_budget)
   das delegações, e uma delegação pedida com o teto esgotado é recusada.
 - `SquadResult.stopped_by_budget` indica a parada. Os `Agent` originais não mudam.
 
+## Prazo por tool (`tool_timeout`)
+
+`tool_timeout` (em segundos) limita cada tool call do agente (function tool ou
+MCP). Se a tool não termina no prazo, o modelo recebe um tool_result de erro
+("excedeu o prazo") e o loop segue: ele pode tentar outro caminho ou responder
+com o que já tem. Vale para `run`, `arun` e `astream`.
+
+```python
+import time
+
+from jangada_ai import LLM, Agent
+
+def consultar_estoque(sku: str) -> str:
+    "Consulta o estoque de um produto no ERP."
+    time.sleep(30)  # ERP pendurado
+    return "12 unidades"
+
+agente = Agent(LLM("openai", "gpt-4o-mini"), role="Atendente",
+               tools=[consultar_estoque], tool_timeout=5)
+
+res = agente.run("Tem o SKU A-100 em estoque?")
+print(res.tool_trace[0]["is_error"], res.tool_trace[0]["result"])
+# True tool consultar_estoque excedeu o prazo de 5s (tool_timeout) e foi interrompida
+print(res.text)
+```
+
+- Tool async e chamada MCP são canceladas no estouro.
+- Tool sync roda numa thread com prazo: a lib para de esperar, mas a thread não é
+  morta e termina sozinha. Efeitos colaterais podem acontecer depois do erro.
+- Um `TimeoutError` levantado pela própria tool continua sendo erro comum.
+- `None` (padrão) = sem prazo. Zero ou negativo levanta `ValueError`.
+
 ## Planejamento
 
 `plan()` decompõe um objetivo numa lista ordenada de tarefas (structured output):

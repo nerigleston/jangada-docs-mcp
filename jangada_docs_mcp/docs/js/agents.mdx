@@ -207,6 +207,44 @@ console.log((await time.run("Um parágrafo sobre jangadas.")).stoppedByBudget);
   delegação pedida com o teto esgotado é recusada. `SquadResult.stoppedByBudget`
   indica a parada; os `Agent` originais não mudam.
 
+### Prazo por tool (`toolTimeoutMs`)
+
+`toolTimeoutMs` (em ms) limita cada tool call do agente (function tool ou MCP).
+Se a tool não termina no prazo, o modelo recebe um tool_result de erro ("excedeu
+o prazo") e o loop segue. A function tool recebe `ctx.signal` no 2º argumento do
+`execute`, abortado no estouro: repasse ao `fetch` para cancelar a requisição.
+
+```ts
+import { Agent, LLM, tool } from "jangada-ai";
+import * as z from "zod";
+
+const consultarEstoque = tool({
+  name: "consultar_estoque",
+  description: "Consulta o estoque de um produto no ERP",
+  parameters: z.object({ sku: z.string() }),
+  execute: async ({ sku }, ctx) => {
+    const res = await fetch(`https://erp.exemplo.com/estoque/${sku}`, { signal: ctx?.signal });
+    return await res.text();
+  },
+});
+
+const agente = new Agent(new LLM("openai", "gpt-4o-mini"), {
+  role: "Atendente",
+  tools: [consultarEstoque],
+  toolTimeoutMs: 5000,
+});
+
+const r = await agente.run("Tem o SKU A-100 em estoque?");
+console.log(r.toolTrace[0]?.isError, r.toolTrace[0]?.result);
+console.log(r.text);
+```
+
+- Promise não é cancelável: tool que ignora o `signal` continua rodando depois do
+  prazo (o modelo já recebeu o erro).
+- Erro lançado pela própria tool continua sendo erro comum.
+- `undefined` (padrão) = sem prazo, e o `execute` não recebe `ctx`. Zero ou
+  negativo lança `RangeError`.
+
 ## plan
 
 `plan(llm, goal, { maxTasks })` decompõe um objetivo em tarefas com structured
