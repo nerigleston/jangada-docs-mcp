@@ -276,6 +276,46 @@ print(res.text)
 - Um `TimeoutError` levantado pela própria tool continua sendo erro comum.
 - `None` (padrão) = sem prazo. Zero ou negativo levanta `ValueError`.
 
+### Prazo próprio de uma tool (`to_tool(fn, timeout=...)`)
+
+Uma tool que precisa de prazo diferente das outras recebe o próprio com
+`to_tool(fn, timeout=...)`, em segundos. Ele vence o `tool_timeout` do agente,
+para mais ou para menos; as demais tools seguem com o do agente.
+
+```python
+import time
+
+from jangada_ai import LLM, Agent
+from jangada_ai.tools import to_tool
+
+def consultar_estoque(sku: str) -> str:
+    "Consulta o estoque de um produto no ERP."
+    time.sleep(30)  # ERP pendurado
+    return "12 unidades"
+
+def gerar_relatorio(mes: str) -> str:
+    "Gera o relatório de vendas do mês (demora cerca de 40 segundos)."
+    return f"relatório de {mes}: 1.240 pedidos"
+
+agente = Agent(
+    LLM("openai", "gpt-4o-mini"),
+    role="Atendente",
+    tools=[consultar_estoque, to_tool(gerar_relatorio, timeout=60)],
+    tool_timeout=5,  # vale para consultar_estoque
+)
+
+res = agente.run("Tem o SKU A-100 em estoque?")
+print(res.tool_trace[0]["result"])
+# tool consultar_estoque excedeu o prazo de 5s (tool_timeout) e foi interrompida
+```
+
+- A mensagem de erro diz de onde veio o prazo: `(tool_timeout)` ou `(timeout da tool)`.
+- Combina com `strict=` e `input_examples=`. Num dict, use a chave `"timeout"`.
+  Zero, negativo ou não número levanta `ValueError`; numa tool nativa, `TypeError`.
+- O prazo próprio vale só para function tools; tools de MCP usam o `tool_timeout`.
+- O `Agent` executa um `Tool` pronto (de `to_tool` ou de `prebuilt`) pela `func`.
+  Um `Tool` sem `func` aparece para o modelo, mas a chamada volta como erro.
+
 ## Planejamento
 
 `plan()` decompõe um objetivo numa lista ordenada de tarefas (structured output):

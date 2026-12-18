@@ -245,6 +245,51 @@ console.log(r.text);
 - `undefined` (padrão) = sem prazo, e o `execute` não recebe `ctx`. Zero ou
   negativo lança `RangeError`.
 
+### Prazo próprio de uma tool (`timeoutMs`)
+
+Uma tool que precisa de prazo diferente das outras recebe o próprio com
+`timeoutMs` (ms), em `tool({ ... })` ou `toTool(spec, { timeoutMs })`. Ele vence o
+`toolTimeoutMs` do agente, para mais ou para menos, e o `ctx.signal` é abortado
+no estouro do mesmo jeito.
+
+```ts
+import { Agent, LLM, tool } from "jangada-ai";
+import * as z from "zod";
+
+const consultarEstoque = tool({
+  name: "consultar_estoque",
+  description: "Consulta o estoque de um produto no ERP",
+  parameters: z.object({ sku: z.string() }),
+  execute: async ({ sku }, ctx) => {
+    const res = await fetch(`https://erp.exemplo.com/estoque/${sku}`, { signal: ctx?.signal });
+    return await res.text();
+  },
+});
+
+const gerarRelatorio = tool({
+  name: "gerar_relatorio",
+  description: "Gera o relatório de vendas do mês",
+  parameters: z.object({ mes: z.string() }),
+  execute: async ({ mes }) => `relatório de ${mes}: 1.240 pedidos`,
+  timeoutMs: 60_000, // prazo próprio: 60s
+});
+
+const agente = new Agent(new LLM("openai", "gpt-4o-mini"), {
+  role: "Atendente",
+  tools: [consultarEstoque, gerarRelatorio],
+  toolTimeoutMs: 5000, // vale para consultar_estoque
+});
+
+const r = await agente.run("Gere o relatório de novembro.");
+console.log(r.text);
+```
+
+- A mensagem de erro diz de onde veio o prazo: `(toolTimeoutMs)` ou `(timeoutMs da tool)`.
+- Num objeto passado ao `toTool`, a chave `timeoutMs` faz o mesmo. Zero, negativo
+  ou não número lança `RangeError`; numa tool nativa, `TypeError`.
+- O prazo próprio vale só para function tools; tools de MCP usam o `toolTimeoutMs`.
+- Um `Tool` sem `execute` aparece para o modelo, mas a chamada volta como erro.
+
 ## plan
 
 `plan(llm, goal, { maxTasks })` decompõe um objetivo em tarefas com structured

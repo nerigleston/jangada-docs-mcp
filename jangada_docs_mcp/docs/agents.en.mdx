@@ -280,6 +280,48 @@ print(res.text)
 - A `TimeoutError` raised by the tool itself is still a regular tool error.
 - `None` (default) = no deadline. Zero or negative raises `ValueError`.
 
+### A tool's own deadline (`to_tool(fn, timeout=...)`)
+
+A tool that needs a different deadline from the others gets its own with
+`to_tool(fn, timeout=...)`, in seconds. It overrides the agent's `tool_timeout`,
+up or down; the other tools keep the agent's deadline.
+
+```python
+import time
+
+from jangada_ai import LLM, Agent
+from jangada_ai.tools import to_tool
+
+def consultar_estoque(sku: str) -> str:
+    "Checks a product's stock in the ERP."
+    time.sleep(30)  # ERP hanging
+    return "12 units"
+
+def gerar_relatorio(mes: str) -> str:
+    "Builds the monthly sales report (takes about 40 seconds)."
+    return f"report for {mes}: 1,240 orders"
+
+agente = Agent(
+    LLM("openai", "gpt-4o-mini"),
+    role="Support",
+    tools=[consultar_estoque, to_tool(gerar_relatorio, timeout=60)],
+    tool_timeout=5,  # applies to consultar_estoque
+)
+
+res = agente.run("Is SKU A-100 in stock?")
+print(res.tool_trace[0]["result"])
+# tool consultar_estoque excedeu o prazo de 5s (tool_timeout) e foi interrompida
+```
+
+- The error message tells where the deadline came from: `(tool_timeout)` or
+  `(timeout da tool)`.
+- Works together with `strict=` and `input_examples=`. In a dict, use the
+  `"timeout"` key. Zero, negative or non-numeric raises `ValueError`; on a native
+  tool, `TypeError`.
+- The tool's own deadline applies to function tools only; MCP tools use `tool_timeout`.
+- The `Agent` runs a ready `Tool` (from `to_tool` or `prebuilt`) through its
+  `func`. A `Tool` without `func` is shown to the model, but the call returns an error.
+
 ## Planning
 
 `plan()` breaks a goal down into an ordered list of tasks (structured output):

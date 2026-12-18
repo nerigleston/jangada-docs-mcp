@@ -249,6 +249,51 @@ console.log(r.text);
 - `undefined` (default) = no deadline, and `execute` gets no `ctx`. Zero or
   negative throws `RangeError`.
 
+### A tool's own deadline (`timeoutMs`)
+
+A tool that needs a different deadline from the others gets its own with
+`timeoutMs` (ms), in `tool({ ... })` or `toTool(spec, { timeoutMs })`. It overrides
+the agent's `toolTimeoutMs`, up or down, and `ctx.signal` is aborted the same way.
+
+```ts
+import { Agent, LLM, tool } from "jangada-ai";
+import * as z from "zod";
+
+const consultarEstoque = tool({
+  name: "consultar_estoque",
+  description: "Checks a product's stock in the ERP",
+  parameters: z.object({ sku: z.string() }),
+  execute: async ({ sku }, ctx) => {
+    const res = await fetch(`https://erp.example.com/stock/${sku}`, { signal: ctx?.signal });
+    return await res.text();
+  },
+});
+
+const gerarRelatorio = tool({
+  name: "gerar_relatorio",
+  description: "Builds the monthly sales report",
+  parameters: z.object({ mes: z.string() }),
+  execute: async ({ mes }) => `report for ${mes}: 1,240 orders`,
+  timeoutMs: 60_000, // own deadline: 60s
+});
+
+const agente = new Agent(new LLM("openai", "gpt-4o-mini"), {
+  role: "Support",
+  tools: [consultarEstoque, gerarRelatorio],
+  toolTimeoutMs: 5000, // applies to consultar_estoque
+});
+
+const r = await agente.run("Build the November report.");
+console.log(r.text);
+```
+
+- The error message tells where the deadline came from: `(toolTimeoutMs)` or
+  `(timeoutMs da tool)`.
+- In an object passed to `toTool`, the `timeoutMs` key does the same. Zero,
+  negative or non-numeric throws `RangeError`; on a native tool, `TypeError`.
+- The tool's own deadline applies to function tools only; MCP tools use `toolTimeoutMs`.
+- A `Tool` without `execute` is shown to the model, but the call returns an error.
+
 ## plan
 
 `plan(llm, goal, { maxTasks })` breaks a goal into tasks using structured
