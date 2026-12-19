@@ -290,6 +290,55 @@ console.log(r.text);
 - O prazo próprio vale só para function tools; tools de MCP usam o `toolTimeoutMs`.
 - Um `Tool` sem `execute` aparece para o modelo, mas a chamada volta como erro.
 
+### Prazo da execução inteira (`runTimeoutMs`)
+
+`runTimeoutMs` limita a execução inteira do agente (`run`/`stream`): chamadas ao
+modelo e tool calls. Estourou, o agente aborta o que está em andamento (o `signal`
+da chamada ao modelo e o `ctx.signal` da tool) e devolve o que já tem com
+`stoppedByTimeout: true`.
+
+```ts
+import { Agent, LLM, tool } from "jangada-ai";
+import * as z from "zod";
+
+const rastrear = tool({
+  name: "rastrear_entrega",
+  description: "Consulta a transportadora",
+  parameters: z.object({ codigo: z.string() }),
+  execute: async ({ codigo }, ctx) => {
+    const res = await fetch(`https://transportadora.exemplo.com/${codigo}`, { signal: ctx?.signal });
+    return await res.text();
+  },
+});
+
+const agente = new Agent(new LLM("openai", "gpt-4o-mini"), {
+  role: "Atendente",
+  tools: [rastrear],
+  toolTimeoutMs: 20_000, // cada tool call tem até 20 s
+  runTimeoutMs: 25_000, // a execução inteira tem até 25 s
+});
+
+const r = await agente.run("Rastreie a entrega BR123.");
+if (r.stoppedByTimeout) {
+  console.log("parou no prazo:", r.toolTrace);
+  // para continuar depois: await agente.run("continue", { history: r.messages });
+} else {
+  console.log(r.text);
+}
+```
+
+- O que vencer primeiro vale: o prazo da tool vira tool_result de erro e o loop
+  segue; o da execução encerra o loop.
+- As tool calls que não rodaram recebem um tool_result de erro ("não foi
+  executada"); a que estava rodando recebe "foi interrompida". `r.messages` termina
+  num ponto válido para retomar.
+- `r.text` é o texto do último passo concluído, não a resposta final, e não vai
+  para a `memory`. A lib emite um `console.warn`.
+- No `stream` sem tools, o prazo corta o stream no meio e
+  `lastStreamResult.text` traz o que já saiu.
+- Abortar o `signal` passado a `run` continua sendo erro (não vira `stoppedByTimeout`).
+- `undefined` (padrão) = sem prazo. Zero ou negativo lança `RangeError`.
+
 ## plan
 
 `plan(llm, goal, { maxTasks })` decompõe um objetivo em tarefas com structured

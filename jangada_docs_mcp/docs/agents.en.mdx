@@ -322,6 +322,64 @@ print(res.tool_trace[0]["result"])
 - The `Agent` runs a ready `Tool` (from `to_tool` or `prebuilt`) through its
   `func`. A `Tool` without `func` is shown to the model, but the call returns an error.
 
+## Whole-run deadline (`run_timeout`)
+
+`run_timeout` (in seconds) limits the agent's whole run: every model call and
+every tool call of a `run`, `arun` or `astream`. When it runs out, the agent stops
+and returns what it has, with `stopped_by_timeout=True`. Use it when you must
+answer within a fixed time (a webhook, a chat) and prefer a partial answer to
+waiting.
+
+```python
+import asyncio
+
+from jangada_ai import LLM, Agent
+
+async def consultar_pedido(numero: str) -> str:
+    "Checks an order status in the ERP."
+    await asyncio.sleep(1)
+    return f"order {numero}: shipped"
+
+async def rastrear_entrega(codigo: str) -> str:
+    "Asks the carrier (sometimes very slow)."
+    await asyncio.sleep(60)
+    return "out for delivery"
+
+agente = Agent(
+    LLM("openai", "gpt-4o-mini"),
+    role="Support",
+    tools=[consultar_pedido, rastrear_entrega],
+    tool_timeout=20,   # each tool call gets up to 20 s
+    run_timeout=25,    # the whole run gets up to 25 s
+)
+
+async def main():
+    res = await agente.arun("Where is order 123? Track the delivery too.")
+    if res.stopped_by_timeout:
+        for passo in res.tool_trace:
+            print(passo["call"].name, passo["is_error"], passo["result"])
+        # to continue later without losing what was done:
+        # res2 = await agente.arun("continue", history=res.messages)
+    else:
+        print(res.text)
+
+asyncio.run(main())
+```
+
+- Whichever runs out first wins: the tool deadline becomes an error tool_result
+  and the loop goes on; the run deadline ends the loop.
+- In `arun`/`astream`, the in-flight model call and tool are cancelled. In `run`
+  (sync), the model call runs in a thread that is not killed: the library stops
+  waiting and its cost is not added to `res.cost`.
+- Tool calls that did not run get an error tool_result ("não foi executada"); the
+  one that was running gets "foi interrompida". So `res.messages` ends at a valid
+  point and can be passed back as `history=`.
+- `res.text` is the text of the last finished step, not the final answer, and it
+  is not saved to `memory=`. The library emits a `UserWarning`.
+- In `astream` without tools, the deadline cuts the stream and
+  `last_stream_result.text` holds what was already streamed.
+- `None` (default) = no deadline. Zero or negative raises `ValueError`.
+
 ## Planning
 
 `plan()` breaks a goal down into an ordered list of tasks (structured output):

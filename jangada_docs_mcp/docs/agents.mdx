@@ -316,6 +316,64 @@ print(res.tool_trace[0]["result"])
 - O `Agent` executa um `Tool` pronto (de `to_tool` ou de `prebuilt`) pela `func`.
   Um `Tool` sem `func` aparece para o modelo, mas a chamada volta como erro.
 
+## Prazo da execução inteira (`run_timeout`)
+
+`run_timeout` (em segundos) limita a execução inteira do agente: todas as chamadas
+ao modelo e todas as tool calls de um `run`, `arun` ou `astream`. Estourou, o
+agente para e devolve o que já tem, com `stopped_by_timeout=True`. Serve para quem
+precisa responder dentro de um tempo fixo (um webhook, um chat) e prefere uma
+resposta parcial a ficar esperando.
+
+```python
+import asyncio
+
+from jangada_ai import LLM, Agent
+
+async def consultar_pedido(numero: str) -> str:
+    "Consulta o status de um pedido no ERP."
+    await asyncio.sleep(1)
+    return f"pedido {numero}: enviado"
+
+async def rastrear_entrega(codigo: str) -> str:
+    "Consulta a transportadora (às vezes demora muito)."
+    await asyncio.sleep(60)
+    return "saiu para entrega"
+
+agente = Agent(
+    LLM("openai", "gpt-4o-mini"),
+    role="Atendente",
+    tools=[consultar_pedido, rastrear_entrega],
+    tool_timeout=20,   # cada tool call tem até 20 s
+    run_timeout=25,    # a execução inteira tem até 25 s
+)
+
+async def main():
+    res = await agente.arun("Onde está o pedido 123? Rastreie a entrega também.")
+    if res.stopped_by_timeout:
+        for passo in res.tool_trace:
+            print(passo["call"].name, passo["is_error"], passo["result"])
+        # para continuar depois, sem perder o que já foi feito:
+        # res2 = await agente.arun("continue", history=res.messages)
+    else:
+        print(res.text)
+
+asyncio.run(main())
+```
+
+- O que vencer primeiro vale: o prazo da tool vira tool_result de erro e o loop
+  segue; o da execução encerra o loop.
+- No `arun`/`astream`, a chamada ao modelo e a tool em andamento são canceladas.
+  No `run` (sync), a chamada ao modelo roda numa thread que não é morta: a lib para
+  de esperar e o custo dela não entra em `res.cost`.
+- As tool calls que não rodaram recebem um tool_result de erro ("não foi
+  executada"); a que estava rodando recebe "foi interrompida". Assim
+  `res.messages` termina num ponto válido e pode voltar como `history=`.
+- `res.text` é o texto do último passo concluído, não a resposta final, e não vai
+  para a `memory=`. A lib emite um `UserWarning`.
+- No `astream` sem tools, o prazo corta o stream no meio e
+  `last_stream_result.text` traz o que já saiu.
+- `None` (padrão) = sem prazo. Zero ou negativo levanta `ValueError`.
+
 ## Planejamento
 
 `plan()` decompõe um objetivo numa lista ordenada de tarefas (structured output):

@@ -294,6 +294,55 @@ console.log(r.text);
 - The tool's own deadline applies to function tools only; MCP tools use `toolTimeoutMs`.
 - A `Tool` without `execute` is shown to the model, but the call returns an error.
 
+### Whole-run deadline (`runTimeoutMs`)
+
+`runTimeoutMs` limits the agent's whole run (`run`/`stream`): model calls and tool
+calls. When it runs out, the agent aborts what is in flight (the model call's
+`signal` and the tool's `ctx.signal`) and returns what it has with
+`stoppedByTimeout: true`.
+
+```ts
+import { Agent, LLM, tool } from "jangada-ai";
+import * as z from "zod";
+
+const rastrear = tool({
+  name: "rastrear_entrega",
+  description: "Asks the carrier",
+  parameters: z.object({ codigo: z.string() }),
+  execute: async ({ codigo }, ctx) => {
+    const res = await fetch(`https://carrier.example.com/${codigo}`, { signal: ctx?.signal });
+    return await res.text();
+  },
+});
+
+const agente = new Agent(new LLM("openai", "gpt-4o-mini"), {
+  role: "Support",
+  tools: [rastrear],
+  toolTimeoutMs: 20_000, // each tool call gets up to 20 s
+  runTimeoutMs: 25_000, // the whole run gets up to 25 s
+});
+
+const r = await agente.run("Track delivery BR123.");
+if (r.stoppedByTimeout) {
+  console.log("stopped at the deadline:", r.toolTrace);
+  // to continue later: await agente.run("continue", { history: r.messages });
+} else {
+  console.log(r.text);
+}
+```
+
+- Whichever runs out first wins: the tool deadline becomes an error tool_result
+  and the loop goes on; the run deadline ends the loop.
+- Tool calls that did not run get an error tool_result ("não foi executada"); the
+  one that was running gets "foi interrompida". `r.messages` ends at a valid point
+  to resume.
+- `r.text` is the text of the last finished step, not the final answer, and it is
+  not saved to `memory`. The library emits a `console.warn`.
+- In `stream` without tools, the deadline cuts the stream and
+  `lastStreamResult.text` holds what was already streamed.
+- Aborting the `signal` passed to `run` is still an error (not `stoppedByTimeout`).
+- `undefined` (default) = no deadline. Zero or negative throws `RangeError`.
+
 ## plan
 
 `plan(llm, goal, { maxTasks })` breaks a goal into tasks using structured
